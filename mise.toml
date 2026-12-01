@@ -1,0 +1,61 @@
+[tools]
+go = "1.27.4"
+golangci-lint = "2.15.0"
+
+[tasks.fmt]
+description = "Format Go source files"
+run = "gofmt -s -w ."
+
+[tasks.fmt-check]
+description = "Verify Go source formatting"
+run = '''
+set -euo pipefail
+out=$(gofmt -s -l .)
+if [ -n "$out" ]; then
+  printf '%s\n' "$out"
+  exit 1
+fi
+'''
+
+[tasks.vet]
+description = "Run go vet"
+run = "go vet ./..."
+
+[tasks.lint]
+description = "Run golangci-lint across root and examples"
+run = [
+  "golangci-lint run ./...",
+  "cd _examples/01 && golangci-lint run --config ../../.golangci.yml ./...",
+]
+
+[tasks.test]
+description = "Run tests with race detector and coverage"
+run = "go test -race -coverprofile=coverage.out -covermode=atomic ./..."
+
+[tasks.cover]
+description = "Show per-function test coverage"
+depends = ["test"]
+run = "go tool cover -func=coverage.out"
+
+[tasks.bench]
+description = "Run benchmarks"
+run = "go test -bench=. -benchmem -run=^$ ./..."
+
+[tasks.fuzz]
+description = "Run fuzz tests briefly"
+run = [
+  "go test -fuzz=FuzzUnmarshal -fuzztime=5s ./...",
+  "go test -fuzz=FuzzParseTag -fuzztime=5s ./...",
+]
+
+[tasks.examples]
+description = "Vet and run examples"
+dir = "_examples/01"
+run = [
+  "go vet ./...",
+  "go run .",
+]
+
+[tasks.check]
+description = "Run all quality checks"
+depends = ["fmt-check", "vet", "lint", "test", "examples"]

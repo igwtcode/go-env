@@ -1,27 +1,74 @@
-name: Go
+name: CI
 
 on:
   push:
     branches: ["main"]
+    tags: ["v*"]
   pull_request:
     branches: ["main"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
 
 jobs:
-  test:
+  lint:
+    name: Lint
     runs-on: ubuntu-latest
-    timeout-minutes: 9
+    timeout-minutes: 10
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@v6
 
-      - name: Setup Go
-        uses: actions/setup-go@v5
-        with:
-          go-version-file: go.mod
-          cache: false
+      - name: Setup mise
+        uses: jdx/mise-action@v5
 
-      - name: Build
-        run: go build -v ./...
+      - name: Check formatting
+        run: mise run fmt-check
 
-      - name: Test
-        run: go test -cover -v ./...
+      - name: Run go vet
+        run: mise run vet
+
+      - name: Run golangci-lint
+        run: mise run lint
+
+  test:
+    name: Test (Go ${{ matrix.go-version }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        go-version: ["1.26", "1.27.4"]
+    env:
+      MISE_GO_VERSION: ${{ matrix.go-version }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v6
+
+      - name: Setup mise
+        uses: jdx/mise-action@v5
+
+      - name: Run tests
+        run: mise run test
+
+      - name: Run examples
+        run: mise run examples
+
+  fuzz:
+    name: Fuzz
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v6
+
+      - name: Setup mise
+        uses: jdx/mise-action@v5
+
+      - name: Run fuzz smoke tests
+        run: mise run fuzz

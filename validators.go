@@ -4,88 +4,129 @@ import (
 	"fmt"
 	"regexp"
 	"strings"
+)
 
-	"github.com/igwtcode/go-env/internal/topt"
+// ValidatorFunc validates a resolved string value before it is assigned to a field.
+// Returning a non-nil error causes Unmarshal to fail for that field.
+type ValidatorFunc func(value string) error
+
+const (
+	optAWSRegion     = "v_aws_region"
+	optAWSAccountID  = "v_aws_account_id"
+	optAWSRoleARN    = "v_aws_role_arn"
+	optAWSBucketName = "v_aws_bucket_name"
 )
 
 var (
-	// AWS region name validation (e.g., us-east-1)
-	awsRegionRgx = regexp.MustCompile(`^[a-z]{2}-[a-z-]+-[0-9]+$`)
+	// AWS region syntax validation (e.g., us-east-1, us-gov-west-1, eusc-de-east-1).
+	awsRegionRgx = regexp.MustCompile(`^[a-z]{2,4}(-[a-z]+)+-\d+$`)
 
-	// AWS account ID validation (e.g., 123456789012)
-	awsAccountIdRgx = regexp.MustCompile(`^\d{12}$`)
+	// AWS account ID validation (12-digit number).
+	awsAccountIDRgx = regexp.MustCompile(`^\d{12}$`)
 
-	// AWS S3 bucket name validation
+	// AWS S3 bucket name syntax validation (general-purpose bucket syntax).
 	awsBucketNameRgx = regexp.MustCompile(`^[a-z0-9.-]{3,63}$`)
 
-	// AWS IAM Role ARN validation (e.g., arn:aws:iam::123456789012:role/MyRole)
-	awsRoleArnRgx = regexp.MustCompile(`^arn:aws:iam::\d{12}:role\/[a-zA-Z_+=,.@\-]{1,64}$`)
+	// IPv4 address check for S3 bucket names (prohibited by AWS S3 naming rules).
+	ipv4Rgx = regexp.MustCompile(`^\d{1,3}(\.\d{1,3}){3}$`)
+
+	// AWS IAM Role ARN prefix (partition + 12-digit account ID + :role/).
+	awsRoleARNPrefixRgx = regexp.MustCompile(`^arn:aws(?:-[a-z]+)*:iam::\d{12}:role/`)
+
+	// AWS IAM Role name validation (final segment after optional path).
+	awsRoleNameRgx = regexp.MustCompile(`^[a-zA-Z0-9+=,.@_-]{1,64}$`)
 )
 
-// Validation options map for v_aws_xxx exclusive options
-var awsValidationMap = map[string]func(string) error{
-	topt.V_AWS_REGION:      vAwsRegion,
-	topt.V_AWS_ACCOUNT_ID:  vAwsAccountID,
-	topt.V_AWS_BUCKET_NAME: vAwsBucketName,
-	topt.V_AWS_ROLE_ARN:    vAwsRoleArn,
+// defaultValidators holds built-in validators available on every Parser without per-parser allocation.
+var defaultValidators = map[string]ValidatorFunc{
+	optAWSRegion:     vAWSRegion,
+	optAWSAccountID:  vAWSAccountID,
+	optAWSBucketName: vAWSBucketName,
+	optAWSRoleARN:    vAWSRoleARN,
 }
 
-// vAwsRegion checks whether the provided AWS region name is valid based on the standard format.
-// The valid format is "xx-xxxx-00" where 'x' represents lowercase letters and digits represent numbers.
-//
-// Returns an error if the validation fails.
-func vAwsRegion(region string) error {
+func isAWSValidator(name string) bool {
+	switch name {
+	case optAWSRegion, optAWSAccountID, optAWSRoleARN, optAWSBucketName:
+		return true
+	default:
+		return false
+	}
+}
+
+// vAWSRegion checks whether the provided string matches standard AWS region syntax.
+func vAWSRegion(region string) error {
 	if !awsRegionRgx.MatchString(region) {
-		return fmt.Errorf("invalid AWS region name: %v. Expected format: xx-xxxx-00", region)
+		return fmt.Errorf("%w: invalid AWS region %q (expected format like us-east-1)", ErrValidation, region)
 	}
 	return nil
 }
 
-// vAwsAccountID checks whether the provided AWS account ID is valid.
-// The account ID must be a 12-digit number.
-//
-// Returns an error if the validation fails.
-func vAwsAccountID(id string) error {
-	if !awsAccountIdRgx.MatchString(id) {
-		return fmt.Errorf("invalid AWS account ID: %v. Must be a 12-digit number", id)
+// vAWSAccountID checks whether the provided AWS account ID is a 12-digit number.
+func vAWSAccountID(id string) error {
+	if !awsAccountIDRgx.MatchString(id) {
+		return fmt.Errorf("%w: invalid AWS account ID %q (must be a 12-digit number)", ErrValidation, id)
 	}
 	return nil
 }
 
-// vAwsBucketName validates the AWS bucket name.
-//
-// A valid AWS bucket name must be between 3 and 63 characters long and contain only lowercase letters, numbers, hyphens, and periods.
-// It must not start or end with a period or hyphen, and it must not contain consecutive periods.
-func vAwsBucketName(name string) error {
-	// First, check if it matches the basic pattern
+// vAWSBucketName validates an AWS S3 bucket name against standard S3 general-purpose bucket syntax.
+func vAWSBucketName(name string) error {
 	if !awsBucketNameRgx.MatchString(name) {
-		return fmt.Errorf("invalid AWS bucket name: %v. Must be between 3 and 63 characters long, containing only lowercase letters, numbers, hyphens, and periods", name)
+		return fmt.Errorf("%w: invalid AWS bucket name %q (must be 3-63 chars of lowercase letters, digits, hyphens, and periods)", ErrValidation, name)
 	}
-
-	// Ensure it doesn't start or end with a period or hyphen
-	if strings.HasPrefix(name, ".") || strings.HasPrefix(name, "-") || strings.HasSuffix(name, ".") || strings.HasSuffix(name, "-") {
-		return fmt.Errorf("invalid AWS bucket name: %v. Must not start or end with a period or hyphen", name)
+	if strings.HasPrefix(name, ".") || strings.HasPrefix(name, "-") ||
+		strings.HasSuffix(name, ".") || strings.HasSuffix(name, "-") {
+		return fmt.Errorf("%w: invalid AWS bucket name %q (must not start or end with a period or hyphen)", ErrValidation, name)
 	}
-
-	// Ensure there are no consecutive periods
 	if strings.Contains(name, "..") {
-		return fmt.Errorf("invalid AWS bucket name: %v. Must not contain consecutive periods", name)
+		return fmt.Errorf("%w: invalid AWS bucket name %q (must not contain consecutive periods)", ErrValidation, name)
 	}
-
-	// If all checks pass, return nil (no error)
+	if ipv4Rgx.MatchString(name) {
+		return fmt.Errorf("%w: invalid AWS bucket name %q (must not be formatted as an IPv4 address)", ErrValidation, name)
+	}
 	return nil
 }
 
-// vAwsRoleArn checks whether the provided AWS Role ARN is valid.
-//
-// An AWS Role ARN should follow this pattern: arn:aws:iam::account-id:role/role-name
-// where the account ID is a 12-digit number, and the role name is 1-64 characters long,
-// consisting of letters, digits, and special characters.
-//
-// Returns an error if the validation fails.
-func vAwsRoleArn(arn string) error {
-	if !awsRoleArnRgx.MatchString(arn) {
-		return fmt.Errorf("invalid AWS role ARN: %v. Must be in the format 'arn:aws:iam::account-id:role/role-name'", arn)
+// vAWSRoleARN checks whether the provided string is a valid AWS IAM Role ARN
+// across AWS partitions (e.g., aws, aws-cn, aws-us-gov, aws-eusc), including
+// optional IAM paths.
+func vAWSRoleARN(arn string) error {
+	loc := awsRoleARNPrefixRgx.FindStringIndex(arn)
+	if loc == nil {
+		return fmt.Errorf("%w: invalid AWS role ARN %q (expected format 'arn:aws:iam::<account-id>:role/[path/]<role-name>')", ErrValidation, arn)
+	}
+	rest := arn[loc[1]:]
+	roleName := rest
+	if lastSlash := strings.LastIndexByte(rest, '/'); lastSlash >= 0 {
+		pathPart := rest[:lastSlash]
+		roleName = rest[lastSlash+1:]
+		// AWS IAM path (with leading and trailing slashes) must be 1-512 printable ASCII chars,
+		// with non-empty segments.
+		if len(pathPart)+2 > 512 || !isValidIAMPath(pathPart) {
+			return fmt.Errorf("%w: invalid AWS role ARN %q (invalid IAM role path)", ErrValidation, arn)
+		}
+	}
+	if !awsRoleNameRgx.MatchString(roleName) {
+		return fmt.Errorf("%w: invalid AWS role ARN %q (invalid IAM role name)", ErrValidation, arn)
 	}
 	return nil
+}
+
+func isValidIAMPath(pathPart string) bool {
+	if pathPart == "" {
+		return false
+	}
+	for seg := range strings.SplitSeq(pathPart, "/") {
+		if seg == "" {
+			return false
+		}
+		for i := range len(seg) {
+			b := seg[i]
+			if b < 0x21 || b > 0x7e {
+				return false
+			}
+		}
+	}
+	return true
 }

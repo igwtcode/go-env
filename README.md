@@ -1,24 +1,23 @@
 # `go-env`
 
-[![Build Status](https://github.com/igwtcode/go-env/actions/workflows/build.yaml/badge.svg)](https://github.com/igwtcode/go-env/actions/workflows/build.yaml)
-[![Go Report Card](https://goreportcard.com/badge/github.com/igwtcode/go-env)](https://goreportcard.com/report/github.com/igwtcode/go-env)
+[![CI](https://github.com/igwtcode/go-env/actions/workflows/build.yaml/badge.svg)](https://github.com/igwtcode/go-env/actions/workflows/build.yaml)
 [![Go Reference](https://pkg.go.dev/badge/github.com/igwtcode/go-env.svg)](https://pkg.go.dev/github.com/igwtcode/go-env)
+[![Go Report Card](https://goreportcard.com/badge/github.com/igwtcode/go-env)](https://goreportcard.com/report/github.com/igwtcode/go-env)
+[![Go Version](https://img.shields.io/github/go-mod/go-version/igwtcode/go-env)](./go.mod)
+[![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](./LICENSE)
 
-A Simple yet Configurable Environment Variable Parser
+A fast, zero-dependency, reflection-cached Go environment variable parser with pluggable validators, built-in AWS validators, schema doc generation, and secret redaction.
 
-The `go-env` package provides a simple, powerful, and flexible way to populate Go structs from environment variables. It is designed for developers who want a lightweight, dependency-free solution to read configuration from environment variables.
+## Features
 
-### Key Features:
-
-- **Pure Go**: No third-party dependencies; only Go's built-in libraries.
-- **Configurable Parsing**: Customize tag options, slice separators, and even add a prefix to all environment variable names.
-- **Supports Structs**: Handles nested and embedded structs effortlessly.
-- **Field Types**: Supports a wide range of Go types, including string, uint, int, float, bool and slices.
-- **Error Handling**: Provides clear error messages for missing required fields or invalid values.
-
-## Why Use This Package?
-
-If you need to load configuration for your Go application from environment variables in a structured and maintainable way, `go-env` makes it easy. With support for common use cases like default values, required fields, basic validations and even custom parsing options, `go-env` simplifies the process.
+- **Zero external dependencies**: Pure Go standard library only.
+- **Fast & low-allocation**: Caches reflection plans and pre-parsed bounds per struct type (`~149 ns/op`, `1 alloc/op` for simple configs).
+- **Rich Go types**: Primitives (`string`, `int*`, `uint*`, `float*`, `bool`), slices, pointers (`*T`, `*SubStruct`), `time.Duration`, `net/url.URL`, and any `encoding.TextUnmarshaler` (`time.Time`, `net/netip.Addr`, custom enums, etc.).
+- **Nested & embedded structs**: Supports `prefix=...` composition and explicit `env:"-"` skipping.
+- **Aggregated structured errors**: Collects *all* misconfigured fields in one pass via `errors.Join` and typed `*env.FieldError` (compatible with `errors.Is` / `errors.As`).
+- **Pluggable & built-in AWS validators**: Register custom validators via `WithValidator`, plus built-in validators for AWS regions, account IDs, IAM role ARNs, and S3 bucket names.
+- **Schema docs & secret safety**: Auto-generate plain-text (`Usage`) or Markdown (`UsageMarkdown`) env var documentation from struct tags, and safely log configs with `Dump` (fields tagged `secret` are redacted in `Dump`, `Describe`, `Usage`, and errors).
+- **Easy parallel testing**: Inject maps or custom lookup functions via `WithMap` / `WithLookupFunc` without mutating `os.Environ`.
 
 ## Installation
 
@@ -26,156 +25,9 @@ If you need to load configuration for your Go application from environment varia
 go get github.com/igwtcode/go-env
 ```
 
-## Usage
+Requires Go 1.26+.
 
-### Basic Usage
-
-You can configure the parser and use the `Unmarshal` method to populate your Go struct from environment variables.
-
-```go
-type Config struct {
-	Hosts   []string `env:"name=hostslist|TARGET_HOSTS,default=localhost|127.0.0.1"`
-	Port    int      `env:"required"`
-	Timeout int      `env:"name=time_out,default=30"`
-	Debug   bool     `env:"name=DEBUG,default=false"`
-}
-
-parser := env.NewParser()
-var cfg Config
-err := parser.Unmarshal(&cfg)
-if err != nil {
-    log.Fatalf("Failed to load config: %v", err)
-}
-```
-
-### Configuring the Parser
-
-You can configure the parser with options. By default:
-
-- **Tag Option Separator**: `,`
-- **Slice Value Separator**: `|`
-- **Environment Variable Name Prefix**: ``
-
-> [!WARNING]
-> The tag option separator and slice value separator must not be the same. This will cause a panic.
-
-#### 1. Default Configuration
-
-```go
-parser := env.NewParser()
-```
-
-#### 2. Custom Slice Separator
-
-```go
-parser := env.NewParser().WithSliceValueSeparator("/")
-```
-
-#### 3. Custom Tag and Slice Separators
-
-```go
-parser := env.NewParser().
-    WithTagOptionSeparator(";").
-    WithSliceValueSeparator(":")
-```
-
-If both separators are set to the same value, it will panic.
-
-#### 4. Adding a Prefix to Environment Variables
-
-```go
-parser := env.NewParser().WithNamePrefix("MYAPP_")
-```
-
-## Example
-
-```go
-package main
-
-import (
-    "fmt"
-    "log"
-
-    "github.com/igwtcode/go-env"
-)
-
-type Config struct {
-    Port    int    `env:"name=PORT,default=8080"`
-    Timeout int    `env:"name=TIMEOUT,default=30"`
-    Hosts   []string `env:"name=HOSTS,default=localhost|127.0.0.1"`
-}
-
-func main() {
-    parser := env.NewParser()
-    var cfg Config
-    err := parser.Unmarshal(&cfg)
-    if err != nil {
-        log.Fatalf("Error loading config: %v", err)
-    }
-    fmt.Printf("%+v\n", cfg)
-}
-```
-
-## Tag Options
-
-The `go-env` package allows you to control how environment variables are mapped to struct fields using tags. These tags provide powerful options to set defaults, enforce validation, and customize the behavior of how environment variables are parsed.
-
-Here are the available options:
-
-- **`name`**: Specifies the environment variable(s) to use for the field. Multiple names can be provided, separated by the slice separator (default `|`). The order of lookup is:
-
-  1. All names listed in the `name` tag.
-  2. The struct field name.
-  3. The upper and lower case versions of the struct field name.
-
-  Example: `name=AWS_DEFAULT_REGION|AWS_REGION`
-
-- **`default`**: Defines a default value to use if the environment variable is not set.
-
-  Example: `default=8080`
-
-- **`required`**: Ensures the field must have a value. If no environment variable is set and no default is provided, an error is returned.
-
-  Example: `required`
-
-- **`lower`**: Converts the value to lowercase before setting the field.
-
-  Example: `lower`
-
-- **`upper`**: Converts the value to uppercase before setting the field. If both `lower` and `upper` are used, the final value will be **uppercase**.
-
-  Example: `upper`
-
-- **`notrim`**: Disables the default trimming of leading and trailing whitespace. Applies to both single values and list items in slices.
-
-  Example: `notrim`
-
-- **`min`/`max`**: Defines numeric range validation for integers or floats. If the environment variable value is outside the range, an error is returned.
-
-  Example: `min=10,max=100`
-
-- **`v_aws_region`**: Validates that the value is a valid AWS region name.
-
-  Example: `v_aws_region`
-
-- **`v_aws_account_id`**: Validates that the value is a valid 12-digit AWS account ID.
-
-  Example: `v_aws_account_id`
-
-- **`v_aws_role_arn`**: Validates that the value is a valid AWS Role ARN.
-
-  Example: `v_aws_role_arn`
-
-- **`v_aws_bucket_name`**: Validates that the value is a valid AWS S3 bucket name.
-
-  Example: `v_aws_bucket_name`
-
-> [!NOTE]
-> AWS validators have no effect, when the field is not required and the env value is empty.
-
-### [Examples](./_examples/)
-
-Here is a comprehensive [example](./_examples/01/main.go) that demonstrates how to use the `go-env` package with options and features:
+## Quick Start
 
 ```go
 package main
@@ -183,90 +35,185 @@ package main
 import (
 	"fmt"
 	"log"
-	"os"
+	"time"
 
 	"github.com/igwtcode/go-env"
 )
 
 type Config struct {
-	// Example with no env tag, ignored by the parser
-	NoEnvTag string
-
-	// Example with trimming disabled and forced to uppercase
-	MyValue string `env:"notrim,required,upper"`
-
-	// AWS-specific validations
-	AwsRegion    string `env:"name=AWS_DEFAULT_REGION|AWS_REGION,v_aws_region,required"`
-	AccountID    string `env:"name=AWS_ACCOUNT_ID,v_aws_account_id,required"`
-	RoleArn      string `env:"name=AWS_ROLE_ARN,v_aws_role_arn"`
-	S3BucketName string `env:"name=AWS_BUCKET,v_aws_bucket_name"`
-
-	// Additional fields with more combinations of options
-	LogLevel string `env:"name=LOG_LEVEL,lower,default=info"`
-
-	// Slice of strings with a default value (localhost and 127.0.0.1)
-	Hosts []string `env:"default=localhost|127.0.0.1"`
-
-	// Retry count with min and max validation, and a default value
-	Retry uint `env:"name=RETRY_COUNT,min=0,max=10,default=3"`
-
-	// Basic integer with min and max validation, and a default value
-	Port int `env:"name=PORT,min=1024,max=65534,default=8080"`
-
-	// Required value, environment variable must be set
-	Timeout int `env:"required"`
-
-	// Private field with no env tag, ignored by the parser
-	privateField int
+	Host    string        `env:"name=HOST,default=localhost,desc=HTTP bind host"`
+	Port    int           `env:"name=PORT,min=1,max=65535,default=8080,desc=HTTP port"`
+	Timeout time.Duration `env:"name=TIMEOUT,min=100ms,max=1m,default=30s,desc=Request timeout"`
+	Hosts   []string      `env:"name=HOSTS,default=localhost|127.0.0.1,desc=Allowed hosts"`
+	APIKey  string        `env:"name=API_KEY,required,secret,desc=Upstream API token"`
 }
 
 func main() {
-	envVars := map[string]string{
-		"DEMO_GO_ENV_MYVALUE":        "  MyValue  ",
-		"DEMO_GO_ENV_AWS_REGION":     "us-west-2",
-		"DEMO_GO_ENV_AWS_ACCOUNT_ID": "123456789012",
-		"DEMO_GO_ENV_AWS_ROLE_ARN":   "arn:aws:iam::123456789012:role/MyRole",
-		"DEMO_GO_ENV_AWS_BUCKET":     "my-s3-bucket",
-		"DEMO_GO_ENV_LOG_LEVEL":      "DEBUG",
-		"DEMO_GO_ENV_HOSTS":          "server1|server2|server3",
-		"DEMO_GO_ENV_PORT":           "9090",
-		"DEMO_GO_ENV_TIMEOUT":        "30",
-	}
-
-	setEnvVars(envVars)
-	defer unsetEnvVars(envVars)
-
-	var cfg Config
-
-	parser := env.NewParser().WithNamePrefix("DEMO_GO_ENV_")
-	err := parser.Unmarshal(&cfg)
+	cfg, err := env.Parse[Config]()
 	if err != nil {
-		log.Fatalf("Failed to load config: %v", err)
+		log.Fatalf("invalid configuration:\n%v", err)
 	}
 
-	fmt.Printf("Config: %+v\n", cfg)
+	// Safely log loaded configuration with secrets masked as [REDACTED]
+	dump, _ := env.Dump(&cfg)
+	fmt.Print(dump)
+}
+```
+
+You can also configure a reusable `*env.Parser` (including custom separators for structs whose tags use those separators):
+
+```go
+type CustomConfig struct {
+	Hosts []string `env:"name=HOSTS,TARGETS;default=localhost,127.0.0.1"`
+	Token string   `env:"name=TOKEN;required;secret"`
 }
 
-// Helper function to set environment variables dynamically
-func setEnvVars(envVars map[string]string) {
-	for key, value := range envVars {
-		os.Setenv(key, value)
+parser := env.NewParser().
+	WithNamePrefix("MYAPP_").
+	WithTagOptionSeparator(";").
+	WithSliceValueSeparator(",")
+
+cfg, err := env.ParseWith[CustomConfig](parser)
+// Always pass the same parser to Dump/Usage when using custom separators or prefixes:
+dump, _ := parser.Dump(&cfg)
+```
+
+> [!WARNING]
+> `TagOptionSeparator` and `SliceValueSeparator` must be non-empty and must not be equal (calling `WithTagOptionSeparator` or `WithSliceValueSeparator` with invalid values will panic).
+
+## Supported Types
+
+| Category | Supported Go Types |
+| --- | --- |
+| Strings & Booleans | `string`, `bool` |
+| Integers | `int`, `int8`, `int16`, `int32`, `int64`, `uint`, `uint8`, `uint16`, `uint32`, `uint64` (exact bit-width overflow checking) |
+| Floats | `float32`, `float64` |
+| Standard Library | `time.Duration`, `net/url.URL`, `*net/url.URL` |
+| Custom Text Types | Any type implementing `encoding.TextUnmarshaler` (e.g., `time.Time`, `net/netip.Addr`, `log/slog.Level`, custom enums) |
+| Containers & Nesting | Slices (`[]T`), pointers (`*T`), nested/embedded structs, pointer-to-struct (`*SubConfig`) |
+
+## Tag Options
+
+| Option | Example | Description |
+| --- | --- | --- |
+| `name` | `name=AWS_DEFAULT_REGION\|AWS_REGION` | Candidate env var names separated by slice separator. Falls back to struct field name, `UPPER`, and `lower`. |
+| `default` | `default=8080` | Fallback value when no candidate env var is set or non-empty. |
+| `required` | `required` | Returns `env.ErrRequired` if no value is resolved after trimming and defaults. |
+| `notrim` | `notrim` | Disables default `strings.TrimSpace` on values and slice elements. |
+| `lower` / `upper` | `lower` | Normalizes value casing (`upper` takes precedence if both are specified). |
+| `min` / `max` | `min=100ms,max=30s` | Inclusive bounds for integers (exact `int64`/`uint64` precision), floats, and `time.Duration`. |
+| `prefix` | `prefix=DB_` | Prepends a prefix to env var names inside a nested struct field. |
+| `secret` | `secret` | Masks field values as `[REDACTED]` in `Dump`, `Describe`, `Usage`, and error messages. |
+| `desc` | `desc=HTTP listen port` | Human-readable description shown in `Usage` and `UsageMarkdown`. |
+| `-` | `env:"-"` | Skips the field (including nested structs). |
+
+## Validators
+
+### Built-in AWS Validators
+
+| Tag | Validates |
+| --- | --- |
+| `v_aws_region` | AWS region syntax (e.g., `us-east-1`, `us-gov-west-1`, `eusc-de-east-1`) |
+| `v_aws_account_id` | 12-digit AWS account IDs |
+| `v_aws_role_arn` | IAM Role ARNs across AWS partitions (`aws`, `aws-cn`, `aws-us-gov`, `aws-eusc`, etc.), including optional IAM paths |
+| `v_aws_bucket_name` | Standard S3 general-purpose bucket syntax (3–63 chars, lowercase/digits/`.`/`-`, no leading/trailing `.`/`-`, no `..`, not IPv4) |
+
+Validators also run on every element of slice fields (e.g., `[]string` with `v_aws_bucket_name`). Only one `v_aws_*` option may be specified per field, and validators are skipped on optional empty fields.
+
+### Custom Validators
+
+Register any custom validator via `WithValidator`:
+
+```go
+parser := env.NewParser().WithValidator("https_only", func(v string) error {
+	if !strings.HasPrefix(v, "https://") {
+		return fmt.Errorf("must start with https://")
 	}
-}
+	return nil
+})
 
-// Helper function to unset environment variables
-func unsetEnvVars(envVars map[string]string) {
-	for key := range envVars {
-		os.Unsetenv(key)
+type Config struct {
+	Endpoint string `env:"name=ENDPOINT,https_only,required"`
+}
+```
+
+## Error Handling
+
+`Unmarshal` / `Parse` evaluates every field and returns all failures joined via `errors.Join`. Inspect errors with `errors.Is` and `errors.As`:
+
+```go
+cfg, err := env.Parse[Config]()
+if err != nil {
+	if errors.Is(err, env.ErrRequired) {
+		// one or more required variables are missing
+	}
+	var fe *env.FieldError
+	if errors.As(err, &fe) {
+		fmt.Printf("field=%s env=%v cause=%v\n", fe.Field, fe.EnvNames, fe.Err)
 	}
 }
 ```
 
-### Example Output:
+Sentinel errors: `ErrInvalidTarget`, `ErrRequired`, `ErrInvalidTag`, `ErrUnsupportedType`, `ErrOutOfRange`, `ErrValidation`.
+
+## Schema Documentation & Secret Redaction
+
+Generate aligned plain-text or Markdown documentation directly from your config struct:
+
+```go
+md, err := env.UsageMarkdown[Config]()
+plain, err := env.Usage[Config]()
+infos, err := env.Describe[Config]()
+```
+
+Log loaded configs safely at startup without leaking credentials:
+
+```go
+out, err := env.Dump(&cfg)
+// Host (HOST) = localhost
+// APIKey (API_KEY) = [REDACTED]
+```
+
+## Parallel Testing with `WithMap` / `WithLookupFunc`
+
+Avoid mutating global process environment variables in tests:
+
+```go
+p := env.NewParser().WithMap(map[string]string{
+	"PORT":    "9090",
+	"API_KEY": "test-key",
+})
+cfg, err := env.ParseWith[Config](p)
+```
+
+See a complete runnable demo in [`_examples/01/main.go`](./_examples/01/main.go).
+
+## Benchmarks
+
+Measured on Apple M5 Pro (`darwin/arm64`, Go 1.27.4) via `go test -bench=. -benchmem -run=^$ ./...`:
+
+```text
+BenchmarkUnmarshalSimple-18      7626189    137.6 ns/op     48 B/op     1 allocs/op
+BenchmarkUnmarshalComplex-18      798160   1448   ns/op   1010 B/op    25 allocs/op
+BenchmarkUnmarshalOS-18          7424889    164.0 ns/op     48 B/op     1 allocs/op
+BenchmarkUnmarshalCold-18         717093   1635   ns/op   3816 B/op    66 allocs/op
+BenchmarkUnmarshalParallel-18   48008161     25.31 ns/op    48 B/op     1 allocs/op
+```
+
+## Development
+
+This repository uses [`mise`](https://mise.jdx.dev/) to pin the Go toolchain (`1.27.4`), `golangci-lint` (`2.15.0`), and development tasks:
 
 ```bash
-Config: {NoEnvTag: MyValue:  MYVALUE   AwsRegion:us-west-2 AccountID:123456789012 RoleArn:arn:aws:iam::123456789012:role/MyRole S3BucketName:my-s3-bucket LogLevel:debug Hosts:[server1 server2 server3] Retry:3 Port:9090 Timeout:30 privateField:0}
+mise install
+mise run check   # fmt-check, vet, lint, test (-race + coverage), examples
+mise run bench   # run benchmarks
+mise run fuzz    # run fuzz smoke tests
 ```
+
+## Contributing & Changelog
+
+See [CONTRIBUTING.md](./CONTRIBUTING.md) for development guidelines, [CHANGELOG.md](./CHANGELOG.md) for release history, and [SECURITY.md](./SECURITY.md) for vulnerability reporting.
 
 ## Related Projects
 
